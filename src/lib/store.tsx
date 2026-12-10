@@ -151,22 +151,37 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
 
   // ---- local offline database (IndexedDB) writers -------------------------
-  const saveKhutab = (rows: Khutbah[]) => {
-    setKhutab(rows);
-    void idbSet("khutab", "all", rows);
+  const saveKhutab = (next: Khutbah[] | ((prev: Khutbah[]) => Khutbah[])) => {
+    setKhutab((prev) => {
+      const map = new Map<string, Khutbah>();
+      for (const r of typeof next === "function" ? next(prev) : next) map.set(r.id, r);
+      const rows = [...map.values()];
+      void idbSet("khutab", "all", rows);
+      return rows;
+    });
   };
-  const saveAzkar = (rows: Dhikr[]) => {
-    setAzkar(rows);
-    void idbSet("azkar", "all", rows);
+  const saveAzkar = (next: Dhikr[] | ((prev: Dhikr[]) => Dhikr[])) => {
+    setAzkar((prev) => {
+      const map = new Map<string, Dhikr>();
+      for (const r of typeof next === "function" ? next(prev) : next) map.set(r.id, r);
+      const rows = [...map.values()];
+      void idbSet("azkar", "all", rows);
+      return rows;
+    });
   };
   const saveHadith = (text: string) => {
     setHadithLocal(text);
     void idbSet("settings", "hadith_of_day", text);
   };
 
-  const saveCategories = (rows: Category[]) => {
-    setCategories(rows);
-    void idbSet("settings", "categories", rows);
+  const saveCategories = (next: Category[] | ((prev: Category[]) => Category[])) => {
+    setCategories((prev) => {
+      const map = new Map<string, Category>();
+      for (const r of typeof next === "function" ? next(prev) : next) map.set(r.id, r);
+      const rows = [...map.values()];
+      void idbSet("settings", "categories", rows);
+      return rows;
+    });
   };
 
   const fetchAll = async () => {
@@ -270,15 +285,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     khutabLoading,
     addKhutbah: async (k) => {
       const row = (await adminMutate({ data: { password: requirePw(), action: "khutbah.create", data: k } })) as Khutbah;
-      if (row?.id) saveKhutab(khutab.some((x) => x.id === row.id) ? khutab : [row, ...khutab]);
+      if (row?.id) saveKhutab((p) => (p.some((x) => x.id === row.id) ? p.map((x) => (x.id === row.id ? row : x)) : [row, ...p]));
     },
     updateKhutbah: async (id, k) => {
       const row = (await adminMutate({ data: { password: requirePw(), action: "khutbah.update", id, data: k } })) as Khutbah;
-      if (row?.id) saveKhutab(khutab.map((x) => (x.id === row.id ? row : x)));
+      if (row?.id) saveKhutab((p) => p.map((x) => (x.id === row.id ? row : x)));
     },
     deleteKhutbah: async (id) => {
       await adminMutate({ data: { password: requirePw(), action: "khutbah.delete", id } });
-      saveKhutab(khutab.filter((x) => x.id !== id));
+      saveKhutab((p) => p.filter((x) => x.id !== id));
     },
     azkar,
     addDhikr: async (d) => {
@@ -289,7 +304,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           data: { title: d.title, text: d.text, category: d.category, count: d.count, sort_order: d.sortOrder ?? 0 },
         },
       })) as DhikrRow;
-      if (row?.id) saveAzkar(sortAzkar([...azkar.filter((x) => x.id !== row.id), mapDhikr(row)]));
+      if (row?.id) saveAzkar((p) => sortAzkar([...p.filter((x) => x.id !== row.id), mapDhikr(row)]));
     },
     updateDhikr: async (id, d) => {
       const patch: Record<string, unknown> = {};
@@ -301,27 +316,27 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       const row = (await adminMutate({
         data: { password: requirePw(), action: "dhikr.update", id, data: patch },
       })) as DhikrRow;
-      if (row?.id) saveAzkar(sortAzkar(azkar.map((x) => (x.id === row.id ? mapDhikr(row) : x))));
+      if (row?.id) saveAzkar((p) => sortAzkar(p.map((x) => (x.id === row.id ? mapDhikr(row) : x))));
     },
     deleteDhikr: async (id) => {
       await adminMutate({ data: { password: requirePw(), action: "dhikr.delete", id } });
-      saveAzkar(azkar.filter((x) => x.id !== id));
+      saveAzkar((p) => p.filter((x) => x.id !== id));
     },
 
     categories,
     addCategory: async (name) => {
       const row = await adminMutate({ data: { password: requirePw(), action: "category.create", data: { name } } }) as Category;
-      saveCategories([...categories.filter(c => c.id !== row.id), row]);
+      saveCategories((p) => [...p.filter(c => c.id !== row.id), row]);
     },
     updateCategory: async (id, name) => {
       const row = await adminMutate({ data: { password: requirePw(), action: "category.update", id, data: { name } } }) as Category;
-      saveCategories(categories.map(c => c.id === id ? row : c));
-      await fetchAll();
+      saveCategories((p) => p.map(c => c.id === id ? row : c));
+      await fetchAll().catch(() => {});
     },
     deleteCategory: async (id) => {
       await adminMutate({ data: { password: requirePw(), action: "category.delete", id } });
-      saveCategories(categories.filter(c => c.id !== id));
-      await fetchAll();
+      saveCategories((p) => p.filter(c => c.id !== id));
+      await fetchAll().catch(() => {});
     },
     hadithOfDay,
     syncing,
@@ -336,7 +351,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       }
       setSyncing(true);
       try {
-        await fetchAll();
+        await fetchAll().catch(() => {});
         return true;
       } catch {
         setSyncError("تعذّر تحديث البيانات من الخادم — يتم العرض من النسخة المحفوظة.");
